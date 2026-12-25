@@ -35,7 +35,9 @@ const nm=(c,id)=>id==='main'&&c==='wh'?'المحل':D[c][id]?.name||'—';
 const stock=(i,w)=>all('tx').reduce((s,t)=>s+(t.lines||[]).filter(l=>l.item===i).reduce((a,l)=>{
  if(t.type==='transfer')return a+(t.to===w?l.qty:0)-(t.wh===w?l.qty:0);
  return t.wh!==w?a:a+(t.type==='sale'||t.type==='bret'?-l.qty:l.qty)},0),0);
-const total=t=>(t.lines||[]).reduce((s,l)=>s+l.qty*l.price,0);
+const net=t=>(t.lines||[]).reduce((s,l)=>s+l.qty*l.price,0),r2=n=>Math.round(n*100)/100;
+const tax=t=>r2(net(t)*(t.vat||0)/100),total=t=>r2(net(t))+tax(t);
+const sums=t=>t.vat?`قبل الضريبة: ${money(net(t))}<br>ضريبة ${t.vat}%: ${money(tax(t))}<br>`:'';
 const bal=p=>all('tx').filter(t=>t.party===p).reduce((s,t)=>s+(t.type==='sale'||t.type==='buy'?total(t)-t.paid:t.type==='sret'||t.type==='bret'?-(total(t)-t.paid):t.type==='pay'?-t.amount:0),0);
 function say(s){$('#msg').textContent=s}
 async function save(c,obj,id=Date.now().toString(36)+Math.random().toString(36).slice(2,6)){
@@ -54,16 +56,16 @@ function ask(b,id){if(all('tx').some(t=>t.ref===id))return say('احذف مرت�
 function invoice(sale){const ps=all('parties').filter(p=>p.type===(sale?'c':'s'));
  return `<section><div class="g">${sel('party','الطرف',`<option value="">${sale?'عميل نقدي':'مورد نقدي'}</option>`+opt(ps))}${sel('wh','المخزن',opt(whs()))}${sale?sel('mode','نوع البيع','<option value="r">قطاعي</option><option value="w">جملة</option>')+sel('emp','البائع','<option value="">البائع</option>'+opt(all('emps'))):''}</div>
  <div class="g">${sel('item','الصنف',opt(all('items')))}${inp('qty','الكمية','number')}${inp('price','السعر (تلقائي)','number')}<button onclick="addLine(${sale})">أضف للفاتورة</button></div>
- <div id="lines"></div><div class="g">${inp('paid','المدفوع (فارغ = الكل)','number')}${btn(`finish(${sale})`,'حفظ الفاتورة')}</div></section><section>${log(sale?['sale','sret']:['buy','bret'])}</section>`}
-function showLines(){$('#lines').innerHTML=table(['الصنف','الكمية','السعر','الإجمالي',''],lines.map((l,i)=>[esc(nm('items',l.item)),l.qty,money(l.price),money(l.qty*l.price),`<button onclick="lines.splice(${i},1);showLines()">×</button>`]))+`<b class="n">الإجمالي: ${money(total({lines}))}</b>`}
+ <div class="g"><input id="vat" type="number" min="0" max="100" step="any" placeholder="نسبة الضريبة % (اختياري)" aria-label="نسبة الضريبة" oninput="showLines()"></div><div id="lines"></div><div class="g">${inp('paid','المدفوع (فارغ = الكل)','number')}${btn(`finish(${sale})`,'حفظ الفاتورة')}</div></section><section>${log(sale?['sale','sret']:['buy','bret'])}</section>`}
+function showLines(){$('#lines').innerHTML=table(['الصنف','الكمية','السعر','الإجمالي',''],lines.map((l,i)=>[esc(nm('items',l.item)),l.qty,money(l.price),money(l.qty*l.price),`<button onclick="lines.splice(${i},1);showLines()">×</button>`]))+((t)=>`${sums(t)}<b class="n">الإجمالي: ${money(total(t))}</b>`)({lines,vat:+$('#vat').value})}
 function addLine(sale){const id=$('#item').value,it=D.items[id],q=+$('#qty').value;if(!it||!(q>0))return say('اختر الصنف واكتب الكمية (أضف الأصناف أولاً)');
  const price=$('#price').value!==''?+$('#price').value:sale?($('#mode').value==='w'?it.whole:it.retail):it.cost;
  if(sale&&q+lines.filter(l=>l.item===id).reduce((s,l)=>s+l.qty,0)>stock(id,$('#wh').value))return say('الرصيد في المخزن لا يكفي');
  lines.push({item:id,qty:q,price,cost:it.cost});$('#qty').value=$('#price').value='';say('');showLines()}
-async function finish(sale){await load();if(!lines.length)return say('الفاتورة فارغة');const sum=total({lines}),party=$('#party').value,paid=$('#paid').value===''?sum:+$('#paid').value,wh=$('#wh').value;
+async function finish(sale){await load();if(!lines.length)return say('الفاتورة فارغة');const vat=+$('#vat').value||0;if(vat<0||vat>100)return say('نسبة الضريبة غير صحيحة');const sum=total({lines,vat}),party=$('#party').value,paid=$('#paid').value===''?sum:+$('#paid').value,wh=$('#wh').value;
  if(!party&&paid<sum)return say('البيع أو الشراء الآجل يحتاج اختيار اسم');
  if(sale&&lines.some(l=>lines.filter(x=>x.item===l.item).reduce((s,x)=>s+x.qty,0)>stock(l.item,wh)))return say('الرصيد في المخزن المختار لا يكفي');
- if(await save('tx',{type:sale?'sale':'buy',mode:sale?$('#mode').value:'',date:today(),at:Date.now(),party,wh,paid,lines,emp:sale?$('#emp').value:''})){
+ if(await save('tx',{type:sale?'sale':'buy',mode:sale?$('#mode').value:'',date:today(),at:Date.now(),party,wh,paid,vat,lines,emp:sale?$('#emp').value:''})){
   if(!sale)for(const l of lines)await save('items',{...D.items[l.item],cost:l.price},l.item);lines=[];render()}}
 async function addItem(){const n=$('#n').value.trim();if(!n)return say('اكتب اسم الصنف');
  const id='i'+Date.now().toString(36),q=+$('#oq').value,c=+$('#c').value;
@@ -83,12 +85,12 @@ function showRet(id){if(!can('ret'))return;const t=one(id);$('#v').innerHTML=`<s
  <div class="g">${inp('back',t.party?'المبلغ المردود نقداً (فارغ = يخصم من الحساب)':'المبلغ يرد نقداً بالكامل','number')}${btn(`doRet('${esc(id)}')`,'حفظ المرتجع')}<button onclick="render()">رجوع</button></div></section>`}
 async function doRet(id){const t=one(id),ls=[];for(let i=0;i<t.lines.length;i++){const q=+$('#q'+i).value,l=t.lines[i];if(!q)continue;
  if(q<0||q>left(t,i))return say('الكمية أكبر من المتاح للرد');ls.push({...l,qty:q,i})}
- if(!ls.length)return say('اكتب كمية المرتجع');const sum=total({lines:ls}),paid=t.party?+$('#back').value:sum,type=t.type==='sale'?'sret':'bret';
+ if(!ls.length)return say('اكتب كمية المرتجع');const sum=total({lines:ls,vat:t.vat}),paid=t.party?+$('#back').value:sum,type=t.type==='sale'?'sret':'bret';
  if(paid<0||paid>sum)return say('المبلغ المردود أكبر من قيمة المرتجع');
  if(type==='bret'&&ls.some(l=>ls.filter(x=>x.item===l.item).reduce((s,x)=>s+x.qty,0)>stock(l.item,t.wh)))return say('الرصيد في المخزن لا يكفي');
- if(await save('tx',{type,ref:id,date:today(),at:Date.now(),party:t.party,wh:t.wh,lines:ls,paid}))render()}
+ if(await save('tx',{type,ref:id,date:today(),at:Date.now(),party:t.party,wh:t.wh,lines:ls,paid,vat:t.vat||0}))render()}
 function invHtml(t){const rows=t.lines.map(l=>`<tr><td>${esc(nm('items',l.item))}</td><td>${l.qty}</td><td>${money(l.price)}</td><td>${money(l.qty*l.price)}</td></tr>`).join('');
- return `${shopHead()}<h3>فاتورة ${kind(t)}</h3><p>رقم: ${esc(t.id)}<br>التاريخ: ${esc(t.date)}<br>العميل: ${esc(t.party?nm('parties',t.party):'عميل نقدي')}${t.emp?'<br>البائع: '+esc(nm('emps',t.emp)):''}</p><table><tr><th>الصنف</th><th>الكمية</th><th>السعر</th><th>الإجمالي</th></tr>${rows}</table><p><b>الإجمالي: ${money(total(t))}</b><br>المدفوع: ${money(t.paid)}<br>الباقي: ${money(total(t)-t.paid)}</p>`}
+ return `${shopHead()}<h3>فاتورة ${kind(t)}</h3><p>رقم: ${esc(t.id)}<br>التاريخ: ${esc(t.date)}<br>العميل: ${esc(t.party?nm('parties',t.party):'عميل نقدي')}${t.emp?'<br>البائع: '+esc(nm('emps',t.emp)):''}</p><table><tr><th>الصنف</th><th>الكمية</th><th>السعر</th><th>الإجمالي</th></tr>${rows}</table><p>${sums(t)}<b>الإجمالي: ${money(total(t))}</b><br>المدفوع: ${money(t.paid)}<br>الباقي: ${money(total(t)-t.paid)}</p>`}
 function showInv(id){$('#v').innerHTML=`<section><div class="sc">${invHtml(one(id))}</div><div class="g">${btn(`dl('${esc(id)}')`,'تنزيل الفاتورة للطباعة')}<button onclick="render()">رجوع</button></div></section>`}
 async function dl(id){try{const d=window.claude&&await window.claude.use('downloads');if(!d)return say('التنزيل غير متاح هنا');
  await d.save({filename:'invoice-'+id+'.html',data:`<!doctype html><html dir="rtl" lang="ar"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>فاتورة</title><style>body{font:15px Tahoma,sans-serif;margin:16px}table{width:100%;border-collapse:collapse}td,th{border:1px solid #000;padding:5px;text-align:right}</style>${invHtml(one(id))}`});say('تم تجهيز الملف، افتحه واطبعه من المتصفح')}catch(e){say('لم يتم التنزيل')}}
@@ -121,11 +123,11 @@ acc:()=>`<section><div class="g">${inp('pn','اسم عميل أو مورد')}${s
 <section><div class="g">${sel('pp','الاسم',opt(all('parties')))}${inp('paya','مبلغ السداد','number')}${btn("money_('pay')",'تسجيل سداد')}</div><div class="g">${inp('note','بيان المصروف')}${inp('expensea','المبلغ','number')}${btn("money_('expense')",'تسجيل مصروف')}</div>${log(['pay','expense'])}</section>`,
 rep:()=>`<section><div class="g">${inp('from','من','date')}${inp('till','إلى','date')}</div><div id="r"></div></section>`};
 function report(){const a=$('#from').value,b=$('#till').value,t=all('tx').filter(x=>x.date>=a&&x.date<=b),
- sg=x=>x.type==='sale'?1:x.type==='sret'?-1:0,S=t.reduce((s,x)=>s+sg(x)*total(x),0),cost=t.reduce((s,x)=>s+sg(x)*(x.lines||[]).reduce((c,l)=>c+l.qty*(l.cost||0),0),0),E=t.filter(x=>['expense','adv','sal'].includes(x.type)).reduce((s,x)=>s+x.amount,0);
+ sg=x=>x.type==='sale'?1:x.type==='sret'?-1:0,S=t.reduce((s,x)=>s+sg(x)*net(x),0),VS=t.reduce((s,x)=>s+sg(x)*tax(x),0),VB=t.reduce((s,x)=>s+(x.type==='buy'?1:x.type==='bret'?-1:0)*tax(x),0),cost=t.reduce((s,x)=>s+sg(x)*(x.lines||[]).reduce((c,l)=>c+l.qty*(l.cost||0),0),0),E=t.filter(x=>['expense','adv','sal'].includes(x.type)).reduce((s,x)=>s+x.amount,0);
  const cash=all('tx').reduce((s,x)=>s+(x.type==='sale'?x.paid:x.type==='buy'?-x.paid:['expense','adv','sal'].includes(x.type)?-x.amount:x.type==='sret'?-x.paid:x.type==='bret'?x.paid:x.type==='pay'?(D.parties[x.party]?.type==='c'?x.amount:-x.amount):0),0);
  const debt=k=>all('parties').filter(p=>p.type===k).reduce((s,p)=>s+bal(p.id),0);
  const value=all('items').reduce((s,i)=>s+i.cost*whs().reduce((q,w)=>q+stock(i.id,w.id),0),0);
- $('#r').innerHTML='<div class="g">'+[['المبيعات',S],['المصروفات والمرتبات',E],['صافي الربح',S-cost-E],['رصيد الخزنة الحالي',cash],['ديون العملاء',debt('c')],['مستحقات الموردين',debt('s')],['قيمة المخزون',value]].map(([k,v])=>`<div>${k}<b class="n">${money(v)}</b></div>`).join('')+'</div>'}
+ $('#r').innerHTML='<div class="g">'+[['المبيعات (بدون ضريبة)',S],['ضريبة المبيعات',VS],['ضريبة المشتريات',VB],['المصروفات والمرتبات',E],['صافي الربح',S-cost-E],['رصيد الخزنة الحالي',cash],['ديون العملاء',debt('c')],['مستحقات الموردين',debt('s')],['قيمة المخزون',value]].map(([k,v])=>`<div>${k}<b class="n">${money(v)}</b></div>`).join('')+'</div>'}
 const PERMS={...Object.fromEntries(Object.entries(TABS).filter(([k])=>k!=='emp').map(([k,v])=>[k,v[0]])),ret:'عمل مرتجع',price:'تغيير سعر البيع'};
 function render(){$('h1').textContent=D.cfg.shop?.name||'إدارة محل الدهانات';if(!me)return loginBox();$('#nav').innerHTML=Object.entries(TABS).filter(([k])=>can(k==='emp'?'admin':k)).map(([k,[n,c]])=>`<button style="--c:${c}" class="${k===tab?'on':''}" onclick="tab='${k}';lines=[];say('');render()">${n}</button>`).join('');
  $('#nav').innerHTML+=`<button onclick="sb.auth.signOut().then(()=>location.reload())">خروج</button>`;
